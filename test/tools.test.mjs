@@ -5,13 +5,14 @@
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createEngine } from '../lib/engine.js'
 import { registerTools } from '../lib/tools.js'
 import { createMemoryFetch, createMemoryRoute, dispatch } from '../lib/http.js'
 
-const dir = mkdtempSync(join(process.cwd(), '.tmp-tools-'))
+const dir = mkdtempSync(join(tmpdir(), 'dsh-tools-test-'))
 let passed = 0
 
 function test(name, fn) {
@@ -212,6 +213,34 @@ try {
 
     const direct = await dispatch(engine, 'notes', { action: 'stats' })
     assert.ok(direct.stats.notes >= 1)
+
+    // HTTP recall must honor scope_mode and include_core, and state.scopes must stay full.
+    await engine.consolidate({
+      platform: 'global',
+      scopeId: 'global',
+      mode: 'apply',
+      payload: { new_memories: [{ content: '全局重要核心卡：暗影龙', keywords: ['暗影龙'], importance: 9 }] },
+    })
+    const strictRecall = await dispatch(engine, 'recall', {
+      platform: 'qq',
+      scope_id: 'group_2',
+      scope_mode: 'strict',
+      query: '暗影龙',
+      includeRecent: false,
+      include_core: true,
+      preview: true,
+    })
+    assert.equal(strictRecall.items.length, 0, 'HTTP recall must respect scope_mode=strict')
+    assert.ok(Array.isArray(strictRecall.core) && strictRecall.core.length >= 1, 'include_core must return Tier-0 cards')
+
+    const filteredState = await dispatch(engine, 'state', { platform: 'qq', scope: 'group_2' })
+    assert.ok(filteredState.scopes.some((s) => s.scopeId === 'global'), 'state.scopes must include unfiltered scopes')
+
+    await engine.ingest({ platform: 'qq', scopeId: 'group_99', userId: '8', nickname: '小八', content: '周六大家一起去爬长城看风景' })
+    const allScopesCons = await dispatch(engine, 'consolidate', { mode: 'auto', all_scopes: true })
+    assert.ok(allScopesCons.created.length >= 1, 'all_scopes consolidate must process pending group events')
+
+    await assert.rejects(() => engine.profiles({ action: 'get', platform: 'qq' }), /需要 user_id/)
     await engine.close()
   })
 

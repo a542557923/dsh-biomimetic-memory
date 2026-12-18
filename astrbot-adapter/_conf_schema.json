@@ -2,8 +2,8 @@
   "memory_api": {
     "description": "记忆桥地址",
     "type": "string",
-    "default": "http://127.0.0.1:8787/",
-    "hint": "默认连接本机固定端口的记忆桥；留空或填 auto 时按 bridge_port 拼接。"
+    "default": "auto",
+    "hint": "填 auto 或留空时按 bridge_port 拼接本机记忆桥；如需连远端或自定义地址再显式填写 URL。"
   },
   "bridge_port": {
     "description": "记忆桥端口",
@@ -45,7 +45,13 @@
     "description": "回复前自动召回记忆",
     "type": "bool",
     "default": true,
-    "hint": "在 LLM 请求前把绿灯唤唤醒的记忆与当前用户画像注入 system prompt。"
+    "hint": "在 LLM 请求前把绿灯唤醒的记忆与当前用户画像注入 system prompt。"
+  },
+  "inject_core": {
+    "description": "注入 Tier-0 核心常驻记忆",
+    "type": "bool",
+    "default": true,
+    "hint": "将已晋升的长期核心记忆附带注入 system prompt（受总字数预算限制）。"
   },
   "inject_profile": {
     "description": "注入当前说话人画像",

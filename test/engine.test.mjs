@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { openStore } from '../lib/store.js'
@@ -16,7 +17,7 @@ import { recall } from '../lib/retriever.js'
 import { formatCoreMemories } from '../lib/prompt.js'
 import { ebbinghausRetention } from '../lib/scoring.js'
 
-const dir = mkdtempSync(join(process.cwd(), '.tmp-test-'))
+const dir = mkdtempSync(join(tmpdir(), 'dsh-engine-test-'))
 let passed = 0
 
 function test(name, fn) {
@@ -106,6 +107,7 @@ try {
     assert.equal(store.getProfile('qq', '12345678').botNicknameForUser, '倒立洗头哥')
     store.replaceFacts('qq', '12345678', { 游戏运势: '脱非入欧' })
     assert.ok(store.listFactHistory('qq', '12345678').some((fact) => fact.invalidAt))
+    assert.equal(store.getProfile('qq', '12345678').activeFacts['游戏运势'], '脱非入欧')
     const eventId = store.appendEvent({
       platform: 'qq',
       scopeId: GROUP.scopeId,
@@ -406,6 +408,172 @@ try {
     assert.ok(text.length <= 1220, `prompt core block too long: ${text.length}`)
     assert.ok(text.split('\n').length <= 8, 'the core block must stop at the total budget')
     assert.ok(text.includes('…'))
+  })
+
+  await test('archived force-wake respects scope isolation and unarchives on reinforcement', async () => {
+    const engine = createEngine({ dataFile: join(dir, 'archived-scope', 'memory.sqlite'), autoConsolidate: false })
+    const res = await engine.consolidate({
+      platform: 'qq',
+      scopeId: 'group_SECRET',
+      mode: 'apply',
+      payload: {
+        new_memories: [{ content: '秘密群里的暗号青蛙王子', keywords: ['青蛙王子'], importance: 4 }],
+      },
+    })
+    const cardId = res.created[0].id
+    await engine.notes({ action: 'archive', id: cardId, archived: true })
+
+    const blocked = await engine.recallFor({
+      platform: 'qq',
+      scopeId: 'group_PUBLIC',
+      scopeMode: 'strict',
+      query: '听说过青蛙王子吗',
+      includeRecent: false,
+      reinforce: false,
+    })
+    assert.equal(blocked.items.length, 0, 'strict mode must not leak archived cards from another group')
+
+    const woken = await engine.recallFor({
+      platform: 'qq',
+      scopeId: 'group_SECRET',
+      scopeMode: 'strict',
+      query: '听说过青蛙王子吗',
+      includeRecent: false,
+      reinforce: true,
+    })
+    assert.equal(woken.items.length, 1)
+    assert.equal(woken.items[0].forcedByKeyword, true)
+    assert.equal(woken.items[0].archived, false, 'reinforced wake-up should unarchive the card')
+    const after = (await engine.notes({ action: 'get', id: cardId })).note
+    assert.equal(after.archived, false)
+    assert.ok(after.strength > 1)
+    await engine.close()
+  })
+
+  await test('speaker match lowers semantic threshold without bypassing unrelated queries', async () => {
+    const engine = createEngine({ dataFile: join(dir, 'speaker-gate', 'memory.sqlite'), autoConsolidate: false })
+    await engine.consolidate({
+      platform: 'qq',
+      scopeId: 'group_1',
+      mode: 'apply',
+      payload: {
+        new_memories: [
+          {
+            content: '阿伟抽卡歪了七七后立下倒立洗头的flag',
+            related_user_ids: ['12345'],
+            keywords: ['倒立洗头', '七七'],
+            importance: 8,
+          },
+        ],
+      },
+    })
+    const unrelated = await engine.recallFor({
+      platform: 'qq',
+      scopeId: 'group_1',
+      userId: '12345',
+      query: '晚上吃什么拉面好呢',
+      includeRecent: false,
+      reinforce: false,
+    })
+    assert.equal(unrelated.items.length, 0, 'unrelated speaker chatter must not surface old cards')
+
+    const topical = await engine.recallFor({
+      platform: 'qq',
+      scopeId: 'group_1',
+      userId: '12345',
+      query: '今天抽卡又歪了',
+      includeRecent: false,
+      reinforce: false,
+    })
+    assert.equal(topical.items.length, 1, 'topical speaker message should still recall via lowered semantic floor')
+
+    const stranger = await engine.recallFor({
+      platform: 'qq',
+      scopeId: 'group_1',
+      userId: '99999',
+      query: '今天抽卡又歪了',
+      includeRecent: false,
+      reinforce: false,
+    })
+    assert.equal(stranger.items.length, 0, 'stranger below full minVector should not recall')
+    await engine.close()
+  })
+
+  await test('SqliteStore searchNotes respects platform/scopeId/archived filters and includeArchived=false', async () => {
+    const store = await openStore({ file: join(dir, 'search-filter', 'memory.sqlite') })
+    const base = {
+      botId: 'dafeiyu',
+      relatedUserIds: [],
+      contextSummary: '',
+      keywords: ['火锅聚餐'],
+      secondaryKeys: [],
+      tags: [],
+      strategy: 'selective',
+      importance: 6,
+      strength: 1,
+      accessCount: 0,
+      createdAt: new Date().toISOString(),
+      lastAccessedAt: new Date().toISOString(),
+      linkedNoteIds: [],
+      entities: [],
+      archived: false,
+    }
+    store.putNote({ ...base, id: 'n1', platform: 'qq', scopeId: 'group_A', content: 'QQ群A约了火锅聚餐' })
+    store.putNote({ ...base, id: 'n2', platform: 'bilibili', scopeId: 'video_B', content: 'B站评论区讨论火锅聚餐' })
+    store.putNote({ ...base, id: 'n3', platform: 'qq', scopeId: 'group_A', content: 'QQ群A旧的火锅聚餐', archived: true })
+
+    const scoped = store.searchNotes('火锅聚餐', { platform: 'qq', scopeId: 'group_A', archived: false })
+    assert.deepEqual(scoped.map((n) => n.id), ['n1'])
+
+    const liveOnly = store.listNotes({ platform: 'qq', scopeId: 'group_A', includeArchived: false })
+    assert.deepEqual(liveOnly.map((n) => n.id), ['n1'])
+    assert.equal(store.countNotes({ platform: 'qq', archived: false }), 1)
+    store.close()
+  })
+
+  await test('shared SQLite syncs graphCache and vectorCache across independent connections', async () => {
+    const dbFile = join(dir, 'cross-conn', 'memory.sqlite')
+    const engineA = createEngine({ dataFile: dbFile, autoConsolidate: false })
+    const engineB = createEngine({ dataFile: dbFile, autoConsolidate: false })
+    await engineA.consolidate({
+      platform: 'qq',
+      scopeId: 'group_1',
+      mode: 'apply',
+      payload: { new_memories: [{ content: '旧卡片：关于苹果', keywords: ['苹果'], entities: ['苹果'], importance: 6 }] },
+    })
+    const before = await engineB.recallFor({ platform: 'qq', scopeId: 'group_1', query: '苹果', reinforce: false })
+
+    await engineA.consolidate({
+      platform: 'qq',
+      scopeId: 'group_1',
+      mode: 'apply',
+      payload: { new_memories: [{ content: '新卡片：关于香蕉', keywords: ['香蕉'], entities: ['香蕉'], importance: 6 }] },
+    })
+    const after = await engineB.recallFor({ platform: 'qq', scopeId: 'group_1', query: '香蕉', reinforce: false })
+    assert.ok(after.graph.nodes > before.graph.nodes, 'engineB graph must observe external writes')
+    assert.ok(after.items[0].score.ppr_score > 0, 'new card must participate in PPR on engineB')
+    await engineA.close()
+    await engineB.close()
+  })
+
+  await test('custom autoThreshold, local-day maintenance and scoped updatedProfiles work accurately', async () => {
+    const engine = createEngine({ dataFile: join(dir, 'misc', 'memory.sqlite'), autoThreshold: 3, autoConsolidate: false })
+    await engine.profiles({ action: 'update', platform: 'qq', userId: 'old_user', nickname: '老群友' })
+    let last
+    for (let i = 0; i < 3; i += 1) {
+      last = await engine.ingest({ platform: 'qq', scope_id: 'group_t', user_id: 'new_user', nickname: '新群友', content: `第${i}条关于周五吃烧烤的讨论` })
+    }
+    assert.equal(last.suggestConsolidate, true, 'autoThreshold=3 should trigger at 3 messages')
+    const cons = await engine.consolidate({ platform: 'qq', scopeId: 'group_t', mode: 'auto' })
+    assert.deepEqual(cons.updatedProfiles.map((p) => p.userId), ['new_user'], 'must only report profiles updated in this run')
+
+    const local0430 = new Date(2026, 11, 16, 4, 30, 0).getTime()
+    const local0830 = new Date(2026, 11, 16, 8, 30, 0).getTime()
+    const s1 = await engine.backgroundSweep({ now: local0430 })
+    const s2 = await engine.backgroundSweep({ now: local0830 })
+    assert.ok(s1.maintenance, 'first sweep after 04:00 local must run maintenance')
+    assert.equal(s2.maintenance, null, 'second sweep on same local day must not re-run maintenance')
+    await engine.close()
   })
 } finally {
   try {

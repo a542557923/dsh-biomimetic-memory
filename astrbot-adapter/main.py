@@ -28,9 +28,10 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star
 
 DEFAULT_BRIDGE_PORT = 8787
-DEFAULT_BRIDGE_SCRIPT = os.environ.get("DSH_BIOMIMETIC_BRIDGE_SCRIPT", "")
 DEFAULT_DB = str(Path.home() / ".dsh" / "data" / "biomimetic-memory" / "memory.sqlite")
 MAX_MESSAGE_CHARS = 2000
+MAX_CORE_CARD_CHARS = 160
+MAX_CORE_TOTAL_CHARS = 1200
 
 
 class MemoryUnavailable(RuntimeError):
@@ -50,6 +51,7 @@ class BiomimeticMemoryPlugin(Star):
         self._session: aiohttp.ClientSession | None = None
         self._tasks: set[asyncio.Task] = set()
         self._bridge_process: asyncio.subprocess.Process | None = None
+        self._bridge_lock = asyncio.Lock()
         self._bridge_checked = False
         self._last_warning = 0.0
         self._pending: dict[str, int] = {}
@@ -132,43 +134,44 @@ class BiomimeticMemoryPlugin(Star):
 
     # ---------------------------------------------------------------- bridge
     async def _ensure_bridge(self) -> None:
-        base = self._base_url()
-        if await self._probe(base):
-            self._bridge_checked = True
-            return
-        if not bool(self._cfg("auto_start_bridge", True)):
-            raise MemoryUnavailable(f"memory bridge is not running at {base}")
-        script = self._bridge_script()
-        if not script.is_file():
-            raise MemoryUnavailable(f"bridge script not found: {script}")
-        node = str(self._cfg("node_path", "") or "").strip() or shutil.which("node")
-        if not node:
-            raise MemoryUnavailable("node executable not found (configure node_path)")
-
-        env = os.environ.copy()
-        env["DSH_BIOMIMETIC_MEMORY_DB"] = self._db_path()
-        env["DSH_BIOMIMETIC_BRIDGE_PORT"] = str(int(self._cfg("bridge_port", DEFAULT_BRIDGE_PORT)))
-        kwargs: dict[str, Any] = {
-            "cwd": str(script.parent),
-            "env": env,
-            "stdout": asyncio.subprocess.DEVNULL,
-            "stderr": asyncio.subprocess.DEVNULL,
-        }
-        if os.name == "nt":
-            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
-        logger.info("biomimetic memory: starting bridge %s", script)
-        self._bridge_process = await asyncio.create_subprocess_exec(node, str(script), **kwargs)
-
-        deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline:
+        async with self._bridge_lock:
+            base = self._base_url()
             if await self._probe(base):
                 self._bridge_checked = True
-                logger.info("biomimetic memory: bridge ready at %s", base)
                 return
-            if self._bridge_process.returncode is not None:
-                raise MemoryUnavailable("memory bridge exited before becoming ready")
-            await asyncio.sleep(0.5)
-        raise MemoryUnavailable("memory bridge did not become ready in time")
+            if not bool(self._cfg("auto_start_bridge", True)):
+                raise MemoryUnavailable(f"memory bridge is not running at {base}")
+            script = self._bridge_script()
+            if not script.is_file():
+                raise MemoryUnavailable(f"bridge script not found: {script}")
+            node = str(self._cfg("node_path", "") or "").strip() or shutil.which("node")
+            if not node:
+                raise MemoryUnavailable("node executable not found (configure node_path)")
+
+            env = os.environ.copy()
+            env["DSH_BIOMIMETIC_MEMORY_DB"] = self._db_path()
+            env["DSH_BIOMIMETIC_BRIDGE_PORT"] = str(int(self._cfg("bridge_port", DEFAULT_BRIDGE_PORT)))
+            kwargs: dict[str, Any] = {
+                "cwd": str(script.parent),
+                "env": env,
+                "stdout": asyncio.subprocess.DEVNULL,
+                "stderr": asyncio.subprocess.DEVNULL,
+            }
+            if os.name == "nt":
+                kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            logger.info("biomimetic memory: starting bridge %s", script)
+            self._bridge_process = await asyncio.create_subprocess_exec(node, str(script), **kwargs)
+
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                if await self._probe(base):
+                    self._bridge_checked = True
+                    logger.info("biomimetic memory: bridge ready at %s", base)
+                    return
+                if self._bridge_process.returncode is not None:
+                    raise MemoryUnavailable("memory bridge exited before becoming ready")
+                await asyncio.sleep(0.5)
+            raise MemoryUnavailable("memory bridge did not become ready in time")
 
     # ------------------------------------------------------------------ hooks
     @filter.on_astrbot_loaded()
@@ -219,6 +222,7 @@ class BiomimeticMemoryPlugin(Star):
             "query": query,
             "limit": int(self._cfg("recall_limit", 3)),
             "reinforce": True,
+            "include_core": bool(self._cfg("inject_core", True)),
         }
         tasks: list[asyncio.Task] = [asyncio.ensure_future(self._call("recall", payload))]
         profile_task = None
@@ -336,38 +340,60 @@ class BiomimeticMemoryPlugin(Star):
     # ------------------------------------------------------------- formatting
     def _format_block(self, recall: dict, profile: dict | None) -> str:
         items = (recall or {}).get("items") or []
-        if not items and not profile:
+        core_items = (recall or {}).get("core") or []
+        profile_data = (profile or {}).get("profile") if isinstance(profile, dict) else None
+        if not items and not core_items and not profile_data:
             return ""
-        lines = [
-            "### 鱼塘长期记忆闪回",
-            "下面是你记得的旧事和眼前这个人。只在话题契合时像老朋友一样自然接梗或调侃，",
-            "不要逐字复述原文，也不要提到记忆、检索、分数或这个提示块。",
-        ]
-        for item in items[: int(self._cfg("recall_limit", 3))]:
-            content = str(item.get("content") or "").strip()
-            if content:
-                lines.append(f"- {content}")
-        profile_data = (profile or {}).get("profile") if profile else None
-        if profile_data:
-            nickname = profile_data.get("nickname") or "这位群友"
-            alias = profile_data.get("botNicknameForUser")
-            stage = profile_data.get("relationshipStage") or ""
-            affection = profile_data.get("affectionScore")
-            facts = profile_data.get("activeFacts") or {}
-            line = f"### 眼前的熟人：{nickname}"
-            if alias:
-                line += f"（你私下叫 TA「{alias}」）"
-            details = []
-            if stage:
-                details.append(f"关系 {stage}")
-            if affection is not None:
-                details.append(f"好感度 {round(float(affection))}/100")
-            if details:
-                line += "｜" + "｜".join(details)
-            lines.append(line)
-            if facts:
-                lines.append("已知近况：" + "；".join(f"{k}: {v}" for k, v in facts.items()))
-        return "\n".join(lines)
+        sections: list[str] = []
+        if core_items:
+            core_lines = ["### 鱼塘永驻核心记忆（长期有效，自然玩梗，不要逐字复述）"]
+            used = 0
+            for note in core_items[:8]:
+                if note.get("archived"):
+                    continue
+                content = " ".join(str(note.get("content") or "").split())
+                if not content:
+                    continue
+                if len(content) > MAX_CORE_CARD_CHARS:
+                    content = content[: MAX_CORE_CARD_CHARS - 1] + "…"
+                line = f"- {content}"
+                if used + len(line) + 1 > MAX_CORE_TOTAL_CHARS:
+                    break
+                core_lines.append(line)
+                used += len(line) + 1
+            if len(core_lines) > 1:
+                sections.append("\n".join(core_lines))
+        if items or profile_data:
+            lines = [
+                "### 鱼塘长期记忆闪回",
+                "下面是你记得的旧事和眼前这个人。只在话题契合时像老朋友一样自然接梗或调侃，",
+                "不要逐字复述原文，也不要提到记忆、检索、分数或这个提示块。",
+            ]
+            for item in items[: int(self._cfg("recall_limit", 3))]:
+                content = str(item.get("content") or "").strip()
+                if content:
+                    lines.append(f"- {content}")
+            if profile_data:
+                nickname = profile_data.get("nickname") or "这位群友"
+                alias = profile_data.get("botNicknameForUser")
+                stage = profile_data.get("relationshipStage") or ""
+                affection = profile_data.get("affectionScore")
+                facts = profile_data.get("activeFacts") or {}
+                line = f"### 眼前的熟人：{nickname}"
+                if alias:
+                    line += f"（你私下叫 TA「{alias}」）"
+                details = []
+                if stage:
+                    details.append(f"关系 {stage}")
+                if affection is not None:
+                    details.append(f"好感度 {round(float(affection))}/100")
+                if details:
+                    line += "｜" + "｜".join(details)
+                lines.append(line)
+                if facts:
+                    lines.append("已知近况：" + "；".join(f"{k}: {v}" for k, v in facts.items()))
+            sections.append("\n".join(lines))
+        return "\n\n".join(sections)
 
     # --------------------------------------------------------------- helpers
     def _platform(self, event: AstrMessageEvent) -> str:

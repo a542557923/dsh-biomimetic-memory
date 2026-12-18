@@ -612,6 +612,14 @@ window.__ModuleLoader__.load({
       const [confirmId, setConfirmId] = React.useState('')
       const [recallForm, setRecallForm] = React.useState({ platform: 'qq', scope_id: '', user_id: '', query: '' })
       const [recallResult, setRecallResult] = React.useState(null)
+      const flashTimerRef = React.useRef(null)
+
+      React.useEffect(
+        () => () => {
+          if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
+        },
+        [],
+      )
 
       const load = React.useCallback(
         async (next) => {
@@ -643,19 +651,22 @@ window.__ModuleLoader__.load({
       }, [])
 
       const flash = (message) => {
+        if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current)
         setNotice(message)
-        window.setTimeout(() => setNotice(''), 3200)
+        flashTimerRef.current = window.setTimeout(() => {
+          setNotice('')
+          flashTimerRef.current = null
+        }, 3200)
       }
 
       const runConsolidate = async () => {
         setBusy('consolidate')
         setError('')
         try {
-          const result = await callApi('consolidate', {
-            mode: 'auto',
-            platform: platform || 'global',
-            scope_id: scope || 'global',
-          })
+          const payload = scope
+            ? { mode: 'auto', platform: platform || 'global', scope_id: scope }
+            : { mode: 'auto', platform: platform || undefined, all_scopes: true }
+          const result = await callApi('consolidate', payload)
           flash(`${t('noticeConsolidated')}：+${(result.created || []).length} 张卡片，${(result.updatedProfiles || []).length} 份画像`)
           await load()
         } catch (actionError) {
