@@ -124,7 +124,7 @@ plugin_manager install_bundle target="<本机 tgz 路径>"
 从 v0.1.1 起，`memory_recall` 不再“只要分数大于 0 就返回”：
 
 - 默认 `min_score = 0.25`、`min_vector = 0.20`（**raw cosine**，不是 `(cos+1)/2`）。
-- 绿灯词命中或说话人匹配时直接通过；否则必须同时满足“向量分 ≥ 0.20”和“最终分 ≥ 0.25”。
+- 绿灯词命中时直接通过；说话人匹配会把向量门槛放宽到 `min_vector * 0.5`（不再无条件放行无关闲聊）；其余情况必须同时满足“向量分 ≥ 0.20”和“最终分 ≥ 0.25”。
 - 无关查询会返回**空数组**，这是正常结果，不是故障。
 - 阈值可用 config 或环境变量覆盖：`DSH_BIOMIMETIC_MIN_SCORE`、`DSH_BIOMIMETIC_MIN_VECTOR`、`DSH_BIOMIMETIC_REQUIRE_SIGNAL=0`。
 - 默认召回会带最近 3 条同群/同串消息作为上下文；只测当前句时传 `includeRecent:false`。
@@ -166,8 +166,8 @@ Agent ← 命中「倒立洗头」绿灯卡，附带 2026-10-20 的原话与分�
 
 ```powershell
 cd <本仓库>
-node test/engine.test.mjs   # 14 项：存储、噪声门、遗忘归档、绿灯强唤醒、链接、隔离、阈值、核心晋升、提示预算…
-node test/tools.test.mjs    # 3 项：5 个工具注册/渲染、认证 API、bridge 加固/阈值的 HTTP 回归
+node test/engine.test.mjs   # 19 项：存储、噪声门、遗忘归档、绿灯强唤醒、隔离、跨进程同步、阈值、核心晋升、提示预算…
+node test/tools.test.mjs    # 3 项：5 个工具注册/渲染、认证 API、bridge 加固/scope_mode/include_core/all_scopes 回归
 ```
 
 `docs/dsh-plugin-api-notes.md` 是本地 API 取证笔记，不随仓库发布。
@@ -179,7 +179,19 @@ node test/tools.test.mjs    # 3 项：5 个工具注册/渲染、认证 API、br
 - 未内置 LLM 密钥：`preview` 模式把整合 Prompt 交给当前 Agent 完成；`auto` 模式是纯本地启发式，卡片句式偏固定。
 - 面板数据通道优先走 Connection 的鉴权路由 `/api/biomimetic-memory`，同时保留 `/biomimetic-memory/` 裸路由兜底；裸路由要求 `x-biomimetic-memory: 1` 请求头。
 
-## v0.1.1 修复
+## 更新日志
+
+完整版本记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+
+### v0.1.2 修复
+
+- 修复归档卡片绿灯强唤醒绕过多群隔离的问题，并在加固唤醒后自动苏醒。
+- 校准说话人匹配门槛，防止无关闲聊强行翻旧账；`HTTP / bridge` 透传 `scope_mode` 与 `include_core`。
+- `SqliteStore` 通过 `PRAGMA data_version` 实现跨进程缓存同步，修复 SQLite 搜索过滤、`COUNT(*)`、事务与本地日期维护时区问题。
+- 修复 AstrBot 适配器空画像误注入、并发拉起多 Bridge 进程、缺少 Tier-0 注入及 `bridge.mjs` 独立后台维护等问题。
+- 修复 Web 面板下拉域列表与未选群时「睡眠整合」逻辑，回归测试扩展至 22 项。
+
+### v0.1.1 修复
 
 - 向量相似度改为 raw cosine，去掉无关文本约 0.5 的底噪。
 - 召回增加 `min_score / min_vector / require_signal` 门槛，绿灯/说话人强信号直通，无关查询返回空。
