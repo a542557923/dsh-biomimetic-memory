@@ -854,7 +854,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               null,
-              `Embed: ${stats.embedProvider || 'local-hash-512'} · Consolidator: ${stats.llmProvider || 'local-heuristic'}`,
+              `Embed: ${stats.embedProvider || 'local-hash-512'}`,
             ),
             h(
               'div',

@@ -116,12 +116,11 @@ plugin_manager install_bundle target="<本机 tgz 路径>"
 | --- | --- |
 | `DSH_BIOMIMETIC_MEMORY_DB` | 指定完整 `.sqlite` 路径 |
 | `DSH_BIOMIMETIC_STORE=json` | 强制 JSON 单文件后端（调试/极端环境） |
-| `DSH_BIOMIMETIC_SILICONFLOW_API_KEY` | **可选（推荐）**：填一个硅基流动 Key，一键开启免费 `BAAI/bge-m3` 语义向量 + `deepseek-ai/DeepSeek-V3` 自动睡眠总结（也可读取 `SILICONFLOW_API_KEY`） |
+| `DSH_BIOMIMETIC_SILICONFLOW_API_KEY` | **可选（推荐）**：填一个硅基流动 Key，即可启用免费的 `BAAI/bge-m3` 1024 维语义向量（仅用于 Embedding，不额外调用收费对话模型；也可读取 `SILICONFLOW_API_KEY`） |
 | `DSH_BIOMIMETIC_EMBED_API_URL` / `KEY` / `MODEL` | 可选单独覆盖 Embedding 接口（默认 `https://api.siliconflow.cn/v1` + `BAAI/bge-m3`；本机 Ollama 可填 `http://127.0.0.1:11434/v1` 免 Key） |
-| `DSH_BIOMIMETIC_LLM_API_URL` / `KEY` / `MODEL` | 可选单独覆盖睡眠整理 LLM 接口（硅基流动默认 `deepseek-ai/DeepSeek-V3`；填 `https://api.deepseek.com/v1` 时默认 `deepseek-chat`） |
-| `DSH_BIOMIMETIC_EMBED_ENABLED=0` / `DSH_BIOMIMETIC_LLM_ENABLED=0` | 显式关闭对应的远端能力，强制使用纯本地兜底 |
+| `DSH_BIOMIMETIC_EMBED_ENABLED=0` | 显式关闭远端 Embedding，强制使用本地 512 维哈希向量 |
 
-> 零配置时完全离线运行（512 维本地哈希向量 + 本地启发式整理）；配置远端接口后如遇网络或上游异常，会自动降级回本地兜底，不中断对话与记忆写入。首次切换到 `BAAI/bge-m3` 后，召回时会自动渐进补算旧卡片向量，也可调 `memory_notes { action: "reindex" }` 一次性全量重建。
+> 零配置时完全离线运行（512 维本地哈希向量）；配置远端 Embedding 后如遇网络或上游异常，会自动降级回本地兜底，不中断对话与记忆写入。首次切换到 `BAAI/bge-m3` 后，召回时会自动渐进补算旧卡片向量，也可调 `memory_notes { action: "reindex" }` 一次性全量重建。睡眠整理仍沿用本地启发式与宿主模型自身的 `preview → apply` 流程，不额外引入第二套对话模型 API。
 
 `.sqlite-wal` / `.sqlite-shm` 是 SQLite 正常日志文件；备份时复制主文件即可（或先停 Harness）。
 
@@ -174,7 +173,7 @@ Agent ← 命中「倒立洗头」绿灯卡，附带 2026-10-20 的原话与分�
 cd <本仓库>
 node test/engine.test.mjs     # 19 项：存储、噪声门、遗忘归档、绿灯强唤醒、隔离、跨进程同步、阈值、核心晋升、提示预算…
 node test/tools.test.mjs      # 3 项：5 个工具注册/渲染、认证 API、bridge 加固/scope_mode/include_core/all_scopes 回归
-node test/providers.test.mjs  # 4 项：硅基流动配置解析、bge-m3+DeepSeek-V3 端到端、512→1024 平滑升级、故障降级
+node test/providers.test.mjs  # 4 项：硅基流动 Embedding 配置解析、bge-m3 同义召回、512→1024 平滑升级、故障降级
 ```
 
 `docs/dsh-plugin-api-notes.md` 是本地 API 取证笔记，不随仓库发布。
@@ -182,19 +181,19 @@ node test/providers.test.mjs  # 4 项：硅基流动配置解析、bge-m3+DeepSe
 ## 已知边界
 
 - 本插件是 **Harness 侧记忆引擎**：它提供工具与面板，不内置 QQ/B站/抖音 长连接。实际接入时由 OneBot/AstrBot 适配器把事件转成 `memory_ingest` 调用（`lib/prompt.js` 的 `buildRoleplayMessages` 可直接用于回复组装）。
-- 零配置时走本地 512 维哈希嵌入 + 本地启发式整理（绿灯词与说话人关联为主信号）；填入 `DSH_BIOMIMETIC_SILICONFLOW_API_KEY`（或自定义 OpenAI 兼容 Embedding/LLM 接口）即可启用真语义检索（默认硅基流动免费 `BAAI/bge-m3`）与自动 LLM 睡眠总结（默认 `deepseek-ai/DeepSeek-V3`），且上游故障时自动降级本地兜底。
+- 零配置时走本地 512 维哈希嵌入（绿灯词与说话人关联为主信号）；填入 `DSH_BIOMIMETIC_SILICONFLOW_API_KEY`（或自定义 OpenAI 兼容 Embedding 接口）即可启用免费 `BAAI/bge-m3` 真语义检索，上游故障时自动降级本地兜底。睡眠整理保持沿用宿主自身模型（`preview → apply`）或本地启发式，不额外增加对话模型 API。
 - 面板数据通道优先走 Connection 的鉴权路由 `/api/biomimetic-memory`，同时保留 `/biomimetic-memory/` 裸路由兜底；裸路由要求 `x-biomimetic-memory: 1` 请求头。
 
 ## 更新日志
 
 完整版本记录见 [`CHANGELOG.md`](CHANGELOG.md)。
 
-### v0.2.0 升级（硅基流动 / OpenAI 兼容可选接入）
+### v0.2.0 升级（硅基流动免费 `BAAI/bge-m3` 语义向量）
 
-- 新增 [`lib/providers.js`](lib/providers.js)（零第三方依赖），支持单个 `DSH_BIOMIMETIC_SILICONFLOW_API_KEY` 一键开启硅基流动免费 **`BAAI/bge-m3`**（1024 维语义向量）与 **`deepseek-ai/DeepSeek-V3`** 自动睡眠总结，也支持单独覆盖为 DeepSeek 官方 API 或本机 Ollama。
+- 新增 [`lib/providers.js`](lib/providers.js)（零第三方依赖），填一个 `DSH_BIOMIMETIC_SILICONFLOW_API_KEY` 即可启用硅基流动免费 **`BAAI/bge-m3`**（1024 维中英多语言语义向量），也支持自定义为本机 Ollama 或任意 OpenAI 兼容 `/v1/embeddings` 接口；睡眠整理保持复用宿主自身 API，不额外添加对话模型配置。
 - `decodeVector` 支持任意向量维度（512 / 768 / 1024 / 1536），旧 512 维卡片在召回时自动渐进升级，并新增 `memory_notes action=reindex` 与 HTTP `reindex` 一键重建全库向量。
-- 远端异常时自动优雅降级至本地哈希向量 / 本地启发式整理，且绝不覆盖库中已有的 1024 维真向量。
-- AstrBot 适配器配置页新增硅基流动 / Embedding / LLM 可选项并透传至 `bridge.mjs`；Web 面板底部实时显示当前向量与整理引擎；新增 4 项 Provider 回归测试（总计 26 项）。
+- 远端异常时自动优雅降级至本地哈希向量，且绝不覆盖库中已有的 1024 维真向量。
+- AstrBot 适配器配置页新增硅基流动 Embedding 可选项并透传至 `bridge.mjs`；Web 面板底部实时显示当前向量后端；新增 4 项 Provider 回归测试（总计 26 项）。
 
 ### v0.1.2 修复
 

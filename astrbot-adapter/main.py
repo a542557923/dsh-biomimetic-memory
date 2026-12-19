@@ -156,9 +156,6 @@ class BiomimeticMemoryPlugin(Star):
                 ("embed_api_url", "DSH_BIOMIMETIC_EMBED_API_URL"),
                 ("embed_api_key", "DSH_BIOMIMETIC_EMBED_API_KEY"),
                 ("embed_model", "DSH_BIOMIMETIC_EMBED_MODEL"),
-                ("llm_api_url", "DSH_BIOMIMETIC_LLM_API_URL"),
-                ("llm_api_key", "DSH_BIOMIMETIC_LLM_API_KEY"),
-                ("llm_model", "DSH_BIOMIMETIC_LLM_MODEL"),
             ):
                 val = str(self._cfg(cfg_key, "") or "").strip()
                 if val:
