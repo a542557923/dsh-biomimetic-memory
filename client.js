@@ -854,6 +854,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               null,
+              `Embed: ${stats.embedProvider || 'local-hash-512'} · Consolidator: ${stats.llmProvider || 'local-heuristic'}`,
+            ),
+            h(
+              'div',
+              null,
               stats.maintenance
                 ? `${t('lastMaintenance')}: ${formatDate(stats.maintenance.at)}`
                 : t('noMaintenance'),

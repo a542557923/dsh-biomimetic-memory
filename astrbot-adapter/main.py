@@ -151,6 +151,18 @@ class BiomimeticMemoryPlugin(Star):
             env = os.environ.copy()
             env["DSH_BIOMIMETIC_MEMORY_DB"] = self._db_path()
             env["DSH_BIOMIMETIC_BRIDGE_PORT"] = str(int(self._cfg("bridge_port", DEFAULT_BRIDGE_PORT)))
+            for cfg_key, env_key in (
+                ("siliconflow_api_key", "DSH_BIOMIMETIC_SILICONFLOW_API_KEY"),
+                ("embed_api_url", "DSH_BIOMIMETIC_EMBED_API_URL"),
+                ("embed_api_key", "DSH_BIOMIMETIC_EMBED_API_KEY"),
+                ("embed_model", "DSH_BIOMIMETIC_EMBED_MODEL"),
+                ("llm_api_url", "DSH_BIOMIMETIC_LLM_API_URL"),
+                ("llm_api_key", "DSH_BIOMIMETIC_LLM_API_KEY"),
+                ("llm_model", "DSH_BIOMIMETIC_LLM_MODEL"),
+            ):
+                val = str(self._cfg(cfg_key, "") or "").strip()
+                if val:
+                    env[env_key] = val
             kwargs: dict[str, Any] = {
                 "cwd": str(script.parent),
                 "env": env,

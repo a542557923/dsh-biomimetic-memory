@@ -87,5 +87,47 @@
     "type": "float",
     "default": 8.0,
     "slider": {"min": 1.0, "max": 30.0, "step": 0.5}
+  },
+  "siliconflow_api_key": {
+    "description": "硅基流动 API Key（可选，一键开启语义向量与睡眠总结）",
+    "type": "string",
+    "default": "",
+    "hint": "填一个硅基流动 Key 即可默认启用免费 BAAI/bge-m3 向量 + deepseek-ai/DeepSeek-V3 睡眠整理；留空则走纯本地兜底。"
+  },
+  "embed_api_url": {
+    "description": "Embedding API 地址（可选覆盖）",
+    "type": "string",
+    "default": "",
+    "hint": "留空且配了 Key 时默认 https://api.siliconflow.cn/v1；如用本机 Ollama 可填 http://127.0.0.1:11434/v1。"
+  },
+  "embed_api_key": {
+    "description": "Embedding API Key（可选覆盖）",
+    "type": "string",
+    "default": "",
+    "hint": "留空则复用 siliconflow_api_key。"
+  },
+  "embed_model": {
+    "description": "Embedding 模型名（可选）",
+    "type": "string",
+    "default": "",
+    "hint": "留空默认 BAAI/bge-m3（硅基流动免费 1024 维中文/多语言向量）。"
+  },
+  "llm_api_url": {
+    "description": "整理 LLM API 地址（可选覆盖）",
+    "type": "string",
+    "default": "",
+    "hint": "留空且配了 Key 时默认 https://api.siliconflow.cn/v1；也可填 https://api.deepseek.com/v1 直连 DeepSeek 官方。"
+  },
+  "llm_api_key": {
+    "description": "整理 LLM API Key（可选覆盖）",
+    "type": "string",
+    "default": "",
+    "hint": "留空则复用 siliconflow_api_key。"
+  },
+  "llm_model": {
+    "description": "整理 LLM 模型名（可选）",
+    "type": "string",
+    "default": "",
+    "hint": "硅基流动默认 deepseek-ai/DeepSeek-V3；填 DeepSeek 官方地址时默认 deepseek-chat。"
   }
 }

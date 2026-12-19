@@ -2,6 +2,24 @@
 
 本文档记录 `dsh-biomimetic-memory` 的主要变更与修复。
 
+## [0.2.0] - 2026-12-19
+
+### 新增（硅基流动 / OpenAI 兼容可选接入）
+- **可选 Embedding 与 Consolidator LLM Provider**（`lib/providers.js`，零第三方依赖，纯原生 `fetch`）：
+  - 配置单个 `DSH_BIOMIMETIC_SILICONFLOW_API_KEY`（或 `SILICONFLOW_API_KEY`）即可一键开启硅基流动免费 **`BAAI/bge-m3`**（1024 维中英多语言向量）与 **`deepseek-ai/DeepSeek-V3`** 自动睡眠总结。
+  - 支持通过 `DSH_BIOMIMETIC_EMBED_*` 与 `DSH_BIOMIMETIC_LLM_*` 分别覆盖地址、Key 与模型（如：硅基流动做 Embedding + `https://api.deepseek.com/v1` `deepseek-chat` 做总结，或本机 Ollama `http://127.0.0.1:11434/v1` 免 Key 本地向量）。
+  - 零配置时 100% 保持原纯本地离线模式（512 维哈希向量 + 启发式整理）。
+- **多维度向量兼容与平滑迁移**：
+  - `decodeVector` 支持任意维度（512 / 768 / 1024 / 1536 等），无需修改 SQLite Schema。
+  - 启用远端 Embedding 后，召回自动渐进升级旧 512 维卡片；新增 `memory_notes { action: "reindex" }` 工具与 HTTP `reindex` 路由支持一键全量重建向量。
+- **故障优雅降级**：
+  - Embedding API 超时或出错时自动回落本地 512 维哈希打分，且不覆盖库中已保存的高维语义向量。
+  - LLM 整理 API 出错或返回异常时自动回落本地启发式整理（返回 `engineMode: "heuristic-fallback"`），保证后台整合不断链。
+- **可观测性与适配器配置**：
+  - `stats` 与 Web 面板底部状态栏实时显示当前 `embedProvider` 与 `llmProvider`（绝不暴露任何 API Key）。
+  - AstrBot 适配器配置项（`_conf_schema.json` / `main.py`）新增硅基流动与独立 Embedding/LLM 配置并自动透传至 `bridge.mjs`。
+- **回归测试**：新增 `test/providers.test.mjs`（4 项端到端测试），全库测试扩展至 26 项。
+
 ## [0.1.2] - 2026-12-19
 
 ### 修复（核心引擎与存储）

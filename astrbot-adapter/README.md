@@ -41,9 +41,10 @@ AstrBot 启动时会自动加载。依赖只有 `aiohttp`，AstrBot 自带，无
 - `bridge_script`：指向本仓库 DSH 插件的 `lib/bridge.mjs`；把适配器留在本仓库的 `astrbot-adapter/` 里时可留空自动找到
 - `auto_start_bridge`：桥没启动时自动用 Node 启动 `bridge_script`
 - `db_path`：留空用 `~/.dsh/data/biomimetic-memory/memory.sqlite`
-- `auto_ingest` / `auto_recall` / `inject_profile`：默认全开
-- `consolidate_threshold`：0 表示交给 DSH 插件后台整合；大于 0 时适配器攒够就整合
+- `auto_ingest` / `auto_recall` / `inject_profile` / `inject_core`：默认全开
+- `consolidate_threshold`：0 表示交给后台每 10 分钟扫描整合；大于 0 时适配器攒够就整合
 - `platform_allowlist`：默认只处理 `aiocqhttp`
+- `siliconflow_api_key`（可选）：填一个硅基流动 API Key 即可为 `bridge.mjs` 一键开启免费 `BAAI/bge-m3` 语义向量 + `deepseek-ai/DeepSeek-V3` 自动睡眠总结；也可通过 `embed_*` / `llm_*` 分别覆盖为 DeepSeek 官方 API 或本机 Ollama（留空则走纯本地离线兜底）
 
 ## 指令
 
